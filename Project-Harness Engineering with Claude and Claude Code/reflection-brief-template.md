@@ -23,15 +23,24 @@
 
 2. **Anti-pattern.** Name one anti-pattern `test_antipatterns.py` checks for. What would break in your run if the loop used it?
 
-→ One anti-pattern checked by test_antipatterns.py is using a hardcoded iteration limit as the primary stopping mechanism. The test test_no_integer_literal_iteration_cap_in_loop() checks that claims_intake/loop.py does not use fixed integer limits such as for _ in range(3) or while turn < 3. In my run 20261229_123916, the claim_06_low_confidence_escalation.jsonl trace required four turns, with three tool_use responses followed by end_turn. If the loop stopped after three turns, it would not reach the model's final termination signal, potentially leaving the execution incomplete. Using stop_reason allows the agent to continue until it finishes while keeping resource limits configurable.
-
+→ In System 1, deterministic loop control is implemented by the run() function in claims_intake/loop.py, which checks response.stop_reason to determine whether to execute tools or terminate. In run 20261229_123916, the agent continued through three tool_use turns before stopping on end_turn. By comparison, the model's decision to escalate the ambiguous claim was guided by the tool descriptions and prompt instructions, resulting in an escalate_to_human call with confidence 0.4. Deterministic controls are appropriate for enforcing execution boundaries, while prompts guide decisions that require interpreting claim information.
 3. **Tool design.** Pick two tools with overlapping inputs. How do the descriptions prevent misrouting? What did a structured tool error let the agent do that a generic string would not?
 
-→ The trace shows that `lookup_policy` and `record_claim_fact` both operate on the same claim but serve different purposes: policy retrieval versus recording incident facts. The agent used `lookup_policy` for `POL-1008`, then recorded the date, location, description, losses, and injury information with `record_claim_fact` (`system1/claim_06_low_confidence_escalation.jsonl`). Clear tool descriptions help keep these responsibilities separate, while a structured error can give the agent a specific error type and fields to correct rather than an ambiguous message. **[VERIFY]** Replace this pair if the rubric expects two tools with genuinely overlapping *input schemas*, and quote an actual error object and its recovery path from the tool implementation/tests.
+Evidence: claims_intake/loop.py, system1/claim_06_low_confidence_escalation.jsonl
+
+→ In claims_intake/tools.py, the terminal tools route_to_adjuster and escalate_to_human handle alternative outcomes for the same claim. The routing tool requires classification confidence of at least 0.6 and an assessed severity, while escalation is intended for low-confidence or ambiguous cases. In run 20261229_123916, the agent escalated claim_06_low_confidence_escalation with confidence 0.4 because multiple coverage categories remained possible. Structured errors include error_category, is_retryable, and message, allowing the agent to distinguish permanent validation failures from retryable execution failures.
+
+Evidence: claims_intake/tools.py, system1/claim_06_low_confidence_escalation.jsonl
 
 4. **Your numbers.** Quote the turn count and cost for one claim. How does it differ from the README sample, and why?
 
-→ The `claim_06_low_confidence_escalation` run took **4 turns** and an estimated **$0.0025**, and it escalated with confidence **0.4** because several coverage categories remained possible. The complete run processed **8 claims**, with **7 routed** and **1 escalated**, at an estimated total of **$0.0198** (`system1/summary.md`, run `20261229_123916`). **[VERIFY]** Add the README sample's turn count and cost, then state the numerical difference. Differences may reflect model response lengths and tool choices, but the actual reason cannot be established without the sample and run configuration.
+→ In my System 1 run 20261229_123916, claim_06_low_confidence_escalation completed in 4 turns, with an estimated API cost of $0.0025 and a classification confidence of 0.4. The complete execution processed eight claims, with 7 routed and 1 escalated, at an estimated total cost of $0.0198. These outcomes match the README's expected results of seven routed claims and one escalation, while the total API cost is consistent with its estimate of a few cents. The README does not specify an exact turn count or per-claim cost, so a numerical difference cannot be calculated. Actual token usage and tool execution may vary depending on the model's responses and the complexity of each claim.
+
+Evidence:
+
+system1/summary.md
+system1/claim_06_low_confidence_escalation.jsonl
+03-dynamic-decomposition/README.md, line 65
 
 ### System 2 — Context strategy
 
@@ -71,7 +80,15 @@ Evidence: system3/.claude/skills/deploy-check/SKILL.md, system3/ecommerce_team_c
 
 12. **Crash recovery.** The resume-vs-fresh decision and its staleness threshold (`recovery.py`). Why is a fresh start with an injected summary sometimes more reliable than resuming?
 
-→ System 4 is designed to preserve a small persistent state between fresh shift sessions, rather than relying on one long conversation. The Shift C run updated `data/hot_state.json` and appended a record to `data/shift_scratchpad.jsonl` (`system4/database_and_hot_state_verification.png`, `system4/shift_scratchpad.jsonl`). **[VERIFY]** Read `recovery.py` and insert the exact resume-versus-fresh condition and staleness threshold, including its units. A fresh session with a validated persisted summary can be safer than resuming stale context because it avoids carrying forward outdated or partially completed work.
+→ In System 4, the decide() function in shift_monitor/recovery.py uses a 30-minute staleness threshold to determine whether an interrupted session should resume or start fresh. The system resumes only when unfinished steps exist and the latest step is no more than 30 minutes old; otherwise, it starts a new session using previously recorded findings as a summary. Forked investigations are isolated through fork_for_hypothesis() in shift_monitor/fork.py, which copies the main hot_state.json into a separate directory under forks_root/<hypothesis_id>/. Each investigation can maintain its own scratchpad, while merge_findings() reads the fork's findings and appends them to the main scratchpad without overwriting the original hot state. This design prevents stale execution context and isolated investigations from directly modifying the main state, while still allowing useful findings to be preserved.
+
+Evidence:
+
+shift_monitor/recovery.py
+shift_monitor/fork.py
+system4/shift_scratchpad.jsonl
+system4/database_and_hot_state_verification.png
+system4/pytest_output.png (33 passing tests)
 
 13. **Small state.** Byte size of your `hot_state.json`. Why does the budget matter for a system run once per shift, indefinitely?
 
@@ -99,7 +116,13 @@ Together, these layers separate model decisions, the rules and tools surrounding
 
 17. **Reliability you can't see in one run.** Name one behavior a test guarantees that a single successful run would not reveal. Why does it matter before shipping?
 
-→ The System 3 validator returned `OK`, and the reported test suite passed **35** checks (`system3/ecommerce_team_config_result.png`, `system3/pytest-output.png`). A single successful validator run cannot demonstrate how the configuration handles every invalid rule or missing field. **[VERIFY]** Name one specific negative test and its assertion from System 3's `tests/` directory. Negative tests matter before shipping because they show that malformed configurations are rejected, not just that one valid example happens to work.
+→ In System 3, the test test_ac_04_03_allowed_tools_read_only() verifies that the /deploy-check skill cannot include write-capable tools in its allowed-tools configuration. The test uses write_capable_tools(tool_list) and asserts not offenders, meaning the validation fails if an unsafe tool is detected. This is important because a single successful deployment check would not necessarily reveal whether the configuration permits unintended file modifications. By enforcing a read-only allowlist, the system reduces the risk of accidental repository changes during pre-deployment validation. My System 3 test suite passed 35 tests, confirming that the supplied configuration satisfies these checks.
+
+Evidence:
+
+tests/test_us04_deploy_check_skill.py
+system3/.claude/skills/deploy-check/SKILL.md
+system3/pytest-output.png
 
 18. **Blast radius.** Pick one system. What's the blast radius if it misbehaves, and what's the kill switch? Ground it in that system's tools, enforcement points, and state.
 
