@@ -3,13 +3,12 @@
 **Name:** John Kevin T. Dela Cruz  
 **Date:** December 29, 2026
 
-> **Evidence note:** This draft uses actual outputs shared from my runs. Items marked **[VERIFY]** need exact source-code, README, or test details before final submission. I have not invented those details.
 
 **Environment**
 
-- **Model(s):** **[VERIFY]** Exact models from System 1 and System 2 configuration/run metadata; System 2 case-facts extraction reported `claude-haiku-5-5`. System 4 used a recorded response, and System 3 ran a local validator.
+- **Model(s):** `claude-haiku-5-5`, as recorded in the System 1 run summary and System 2 case-facts extraction output. System 3 used a local configuration validator, while System 4 used a recorded response without live API calls.
 - **OS / Python:** Linux / Python 3.13.18 (`py3.13-venv`).
-- **Approx. API spend:** System 1 estimated **$0.0198** for eight claims. **[VERIFY]** Add System 2 spend from usage or billing records; System 3 and recorded-response System 4 did not require live API calls.
+- **Approx. API spend:** System 1 incurred an estimated cost of $0.0198 for eight claims. System 2 used live Claude API calls, but its total API cost was not separately measured. Systems 3 and 4 did not incur live API costs during validation and recorded-response execution.
 
 ---
 
@@ -23,7 +22,10 @@
 
 2. **Anti-pattern.** Name one anti-pattern `test_antipatterns.py` checks for. What would break in your run if the loop used it?
 
-→ In System 1, deterministic loop control is implemented by the run() function in claims_intake/loop.py, which checks response.stop_reason to determine whether to execute tools or terminate. In run 20261229_123916, the agent continued through three tool_use turns before stopping on end_turn. By comparison, the model's decision to escalate the ambiguous claim was guided by the tool descriptions and prompt instructions, resulting in an escalate_to_human call with confidence 0.4. Deterministic controls are appropriate for enforcing execution boundaries, while prompts guide decisions that require interpreting claim information.
+→ One anti-pattern checked by tests/test_antipatterns.py is using a hardcoded iteration limit as the primary stopping mechanism. The test test_no_integer_literal_iteration_cap_in_loop() verifies that claims_intake/loop.py does not rely on fixed iteration limits such as for _ in range(3). In my run 20261229_123916, the claim_06_low_confidence_escalation.jsonl trace required four turns, consisting of three tool_use responses followed by end_turn. If the loop stopped after three turns, it would not receive the final termination signal. Using stop_reason allows the agent to finish naturally while configurable resource budgets provide execution safeguards..
+
+In System 1, deterministic loop control is implemented by the run() function in claims_intake/loop.py, which checks response.stop_reason to determine whether to execute tools or terminate. In run 20261229_123916, the agent continued through three tool_use turns before stopping on end_turn. By comparison, the model's decision to escalate the ambiguous claim was guided by the tool descriptions and prompt instructions, resulting in an escalate_to_human call with confidence 0.4. Deterministic controls are appropriate for enforcing execution boundaries, while prompts guide decisions that require interpreting claim information.
+
 3. **Tool design.** Pick two tools with overlapping inputs. How do the descriptions prevent misrouting? What did a structured tool error let the agent do that a generic string would not?
 
 Evidence: claims_intake/loop.py, system1/claim_06_low_confidence_escalation.jsonl
@@ -58,7 +60,17 @@ system1/claim_06_low_confidence_escalation.jsonl
 
 ### System 3 — Claude Code config
 
-8. **Path-scoped rules.** In System 3, the .claude/rules/tests.md file uses the glob patterns **/*.test.tsx and **/*.test.ts to apply testing conventions across the entire monorepo. These patterns ensure that the rules are loaded whenever Claude Code works with matching test files, regardless of which directory contains them. Unlike a directory-level CLAUDE.md, which applies instructions based on directory location, path-scoped rules can target specific file types across multiple components, including React and API projects. This avoids duplicating the same testing instructions in different directories and helps maintain consistent test structure and assertions.
+8. **Path-scoped rules.** Quote the glob frontmatter from one rule file. Why is it better than a directory-level CLAUDE.md for cross-cutting conventions?
+
+→ In System 3, `.claude/rules/tests.md` uses the following glob patterns:
+
+    paths:
+      - "**/*.test.tsx"
+      - "**/*.test.ts"
+
+These rules apply to matching test files throughout the monorepo, including React and API components. Unlike a directory-level `CLAUDE.md`, path-scoped rules target specific file types regardless of their directory. This avoids duplicating testing conventions and helps maintain consistent practices.
+
+**Evidence:** `system3/.claude/rules/tests.md`
 
 Evidence: system3/.claude/rules/tests.md, system3/ecommerce_team_config_result.png
 
@@ -100,7 +112,7 @@ system4/pytest_output.png (33 passing tests)
 
 14. **Three layers.** Point to a file/artifact for each layer and justify.
 
-→ → Model: The Claude responses in `system1/claim_06_low_confidence_escalation.jsonl` selected tools and eventually returned `end_turn`; the model generated the requests and text.
+→ Model: The Claude responses in `system1/claim_06_low_confidence_escalation.jsonl` selected tools and eventually returned `end_turn`; the model generated the requests and text.
 → Harness: The System 3 files `system3/CLAUDE.md` and `system3/.claude/` define reusable instructions, rules, commands, and a skill; the validator returned `OK` (`system3/ecommerce_team_config_result.png`).
 → Orchestration: The System 4 shift workflow selected **17 of 40** defects, persisted a **965-byte** hot state, and appended a shift conclusion (`system4/shift_execution.png`, `system4/shift_scratchpad.jsonl`).
 
@@ -108,7 +120,7 @@ Together, these layers separate model decisions, the rules and tools surrounding
 
 15. **Deterministic vs prompt.** Cite one behavior guaranteed in code (terminal tool, read-only allowlist, atomic write, byte budget) and one guided by prompt. When is each right?
 
-→ The System 1 loop's use of `stop_reason` gives the application an explicit control signal: the observed trace continued on three `tool_use` turns and stopped on `end_turn` (`system1/claim_06_low_confidence_escalation.jsonl`). The model's choice to escalate an ambiguous case was guided by the available tools and instructions, as shown by `escalate_to_human` with reason `unresolved_ambiguity` and confidence **0.4**. Code should enforce boundaries such as termination, tool permissions, and state limits, while prompts guide judgment within those boundaries. **[VERIFY]** Reference the specific enforcement function before claiming a behavior is formally guaranteed.
+→ In System 1, deterministic control is enforced by the run() function in claims_intake/loop.py, which checks response.stop_reason to determine whether the agent should continue or terminate. The function continues tool processing when the response is tool_use, returns when it is end_turn, and raises UnexpectedStopReason for unsupported values. In my run 20261229_123916, the agent continued through three tool_use turns before terminating on end_turn. In contrast, the decision to escalate claim_06_low_confidence_escalation was guided by the model's interpretation of the claim and the tool descriptions, resulting in escalate_to_human with reason unresolved_ambiguity and confidence 0.4. Deterministic controls are appropriate for enforcing execution boundaries, while prompts guide decisions requiring contextual judgment.
 
 16. **Context, two faces.** Compare context management in System 2 (intra-session) and System 4 (cross-session) with cited numbers from both. Same principle, different mechanism — how?
 
